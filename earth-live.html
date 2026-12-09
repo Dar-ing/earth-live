@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Earth Live</title>
+<meta name="claude:search" content="A hacker-style 3D globe showing aircraft with flight trails, satellites, every country border, major cities with local time and public webcams. Inspired by the God’s Eye tracker look. Tap a target to lock on, or search a flight. Shows live data when hosted on your own site, demo data otherwise.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#020306;--fg:#d6ffe6;--mut:#6fa98a;--acc:#7CFC9A;--air:#ffd166;--sat:#ff5d8f;--cam:#4cc9f0;--card:rgba(2,10,6,.82);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;overflow:hidden}
+#g{position:fixed;inset:0}
+.bar{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 8px;pointer-events:none;z-index:5}
+h1{font-size:15px;margin:0;letter-spacing:.18em;text-transform:uppercase;color:var(--acc)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;pointer-events:auto}
+.chip{background:var(--card);border:1px solid #1d5a35;border-radius:4px;padding:5px 9px;font:inherit;font-size:11px;color:var(--fg);display:flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%}
+.live{color:#7CFC9A}.demo{color:var(--air)}
+.tip{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 12px);background:linear-gradient(transparent,rgba(2,3,6,.9));font-size:11px;color:var(--mut);z-index:5;pointer-events:none}
+#info{color:var(--acc);font-size:12px;min-height:16px;margin-bottom:3px}
+#scan{position:fixed;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(transparent 0,transparent 2px,rgba(0,255,120,.035) 3px)}
+#scan::after{content:"";position:absolute;left:0;right:0;height:90px;background:linear-gradient(transparent,rgba(124,252,154,.10),transparent);animation:sw 5s linear infinite}
+@keyframes sw{from{top:-90px}to{top:100%}}
+.search{position:fixed;left:14px;top:calc(env(safe-area-inset-top,0px) + 76px);z-index:6}
+.search input{background:rgba(2,10,6,.85);color:var(--acc);border:1px solid #1d5a35;border-radius:4px;padding:7px 10px;font:inherit;font-size:12px;width:190px;text-transform:uppercase}
+#tg{display:none;white-space:pre-line;position:fixed;right:10px;top:calc(env(safe-area-inset-top,0px) + 76px);z-index:6;width:190px;font-size:11px;line-height:1.5;color:var(--acc);background:var(--card);border:1px solid var(--acc);padding:8px;box-shadow:0 0 12px rgba(124,252,154,.35)}
+#tg button{margin-top:6px;background:none;border:1px solid var(--acc);color:var(--acc);font:inherit;padding:3px 8px}
+#panel{display:none;position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 54px);max-height:46vh;overflow:auto;background:var(--card);border:1px solid #1d5a35;border-radius:6px;padding:12px;z-index:7}
+#panel #px{position:absolute;right:8px;top:6px;background:none;border:0;color:var(--fg);font-size:18px}
+#pt{font-size:15px;font-weight:600;color:var(--acc)}#pc{color:var(--cam);font-size:12px;margin:2px 0 6px}#pk{font-size:11px;color:var(--mut)}
+#pk input{background:#0b121a;color:var(--fg);border:1px solid #234;border-radius:6px;padding:6px;width:60%;margin-top:6px;font:inherit}
+.cams{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+.cams a{color:var(--fg);text-decoration:none;font-size:11px}
+.cams img{width:100%;border-radius:4px;aspect-ratio:16/9;object-fit:cover;background:#111;display:block;border:1px solid #1d5a35}
+</style>
+</head>
+<body>
+<div id="g"></div>
+<div class="bar">
+  <h1>Earth Live // Eye</h1>
+  <div class="chips">
+    <div class="chip"><i class="dot" style="background:var(--air)"></i>AIR <b id="na">0</b> <span id="sa" class="demo">…</span></div>
+    <div class="chip"><i class="dot" style="background:var(--sat)"></i>SAT <b id="ns">0</b> <span id="ss" class="demo">…</span></div>
+    <div class="chip" id="utc">UTC</div>
+    <button class="chip" id="spin">PAUSE</button>
+    <button class="chip" id="pxy">PROXY</button>
+  </div>
+</div>
+<div id="scan"></div>
+<div class="search"><input id="q" placeholder="Find flight or satellite…" autocomplete="off" autocapitalize="characters"></div>
+<div id="tg"></div>
+<div id="panel"><button id="px">✕</button><div id="pt"></div><div id="pc"></div><div id="pk"></div><div id="pl" class="cams"></div></div>
+<div class="tip"><div id="info">Starting…</div>Drag to rotate · pinch to zoom · tap a target, city or country</div>
+
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2.34.4/dist/globe.gl.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/satellite.js@5.0.0/dist/satellite.min.js"></script>
+<script>
+(function(){
+var R=6371, MU=398600.4418, D2R=Math.PI/180;
+var $=function(i){return document.getElementById(i)};
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+function ls(k,v){try{if(v===undefined)return localStorage.getItem(k)||'';localStorage.setItem(k,v)}catch(e){return ''}}
+if(typeof Globe==='undefined'){$('info').textContent='Could not load the globe library. Check your connection.';return;}
+
+var world=Globe()(document.getElementById('g'))
+  .backgroundColor('#020306')
+  .globeImageUrl('https://unpkg.com/three-globe@2.31.0/example/img/earth-blue-marble.jpg')
+  .showGraticules(true)
+  .showAtmosphere(true).atmosphereColor('#7CFC9A').atmosphereAltitude(.16)
+  .pointAltitude('alt').pointColor('color').pointRadius('size').pointResolution(5).pointLabel('label')
+  .onPointClick(function(p){if(p.id)setLock(p.id);else $('info').textContent=p.label.replace(/<[^>]+>/g,' ')});
+world.width(innerWidth).height(innerHeight);
+world.pointOfView({lat:5,lng:25,altitude:2.6});
+world.controls().autoRotate=true;world.controls().autoRotateSpeed=.35;
+addEventListener('resize',function(){world.width(innerWidth).height(innerHeight)});
+$('spin').onclick=function(){var c=world.controls();c.autoRotate=!c.autoRotate;this.textContent=c.autoRotate?'PAUSE':'SPIN'};
+try{world.globeMaterial().color.set('#0a2540')}catch(e){}
+setInterval(function(){$('utc').textContent='UTC '+new Date().toISOString().slice(11,19)},1000);
+
+/* ---------- Countries ---------- */
+var countryLabels=[],cities=[],showCountries=false;
+function centroid(f){
+  var g=f.geometry,ring=null;
+  if(g.type==='Polygon')ring=g.coordinates[0];
+  else g.coordinates.forEach(function(p){if(!ring||p[0].length>ring.length)ring=p[0]});
+  var x=0,y=0;ring.forEach(function(c){x+=c[0];y+=c[1]});return{lat:y/ring.length,lng:x/ring.length};
+}
+(function tryU(i){
+  var urls=['https://cdn.jsdelivr.net/npm/three-globe@2.31.0/example/datasets/ne_110m_admin_0_countries.geojson','https://unpkg.com/three-globe@2.31.0/example/datasets/ne_110m_admin_0_countries.geojson'];
+  if(i>=urls.length)return;
+  fetch(urls[i]).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(g){
+    var fs=g.features.filter(function(f){return f.properties.ISO_A2!=='AQ'});
+    world.polygonsData(fs).polygonCapColor(function(){return 'rgba(0,255,120,.0)'}).polygonSideColor(function(){return 'rgba(0,0,0,0)'})
+      .polygonStrokeColor(function(){return 'rgba(80,255,150,.55)'}).polygonAltitude(.002)
+      .onPolygonClick(function(f){var p=f.properties;$('info').textContent='COUNTRY: '+(p.NAME||p.ADMIN)});
+    countryLabels=fs.map(function(f){var c=centroid(f);return{name:(f.properties.NAME||f.properties.ADMIN),lat:c.lat,lng:c.lng}});
+  }).catch(function(){tryU(i+1)});
+})(0);
+world.controls().addEventListener('change',function(){
+  var s=world.pointOfView().altitude<1.4;
+  if(s!==showCountries){showCountries=s;world.labelsData(s?cities.concat(countryLabels):cities)}
+});
+
+/* ---------- Cities + public webcams ---------- */
+cities=[["Kampala",0.35,32.58,"Africa/Kampala"],["Nairobi",-1.29,36.82,"Africa/Nairobi"],["Lagos",6.52,3.38,"Africa/Lagos"],["Cairo",30.04,31.24,"Africa/Cairo"],["Johannesburg",-26.2,28.05,"Africa/Johannesburg"],["Addis Ababa",9.03,38.74,"Africa/Addis_Ababa"],["Accra",5.6,-0.19,"Africa/Accra"],["Casablanca",33.57,-7.59,"Africa/Casablanca"],["Kinshasa",-4.44,15.27,"Africa/Kinshasa"],["Dar es Salaam",-6.79,39.21,"Africa/Dar_es_Salaam"],["Kigali",-1.95,30.06,"Africa/Kigali"],["Dubai",25.2,55.27,"Asia/Dubai"],["London",51.5,-0.12,"Europe/London"],["Paris",48.85,2.35,"Europe/Paris"],["Istanbul",41.01,28.98,"Europe/Istanbul"],["Moscow",55.75,37.62,"Europe/Moscow"],["Mumbai",19.08,72.88,"Asia/Kolkata"],["Delhi",28.61,77.21,"Asia/Kolkata"],["Bangkok",13.75,100.5,"Asia/Bangkok"],["Singapore",1.35,103.82,"Asia/Singapore"],["Beijing",39.9,116.4,"Asia/Shanghai"],["Tokyo",35.68,139.69,"Asia/Tokyo"],["Seoul",37.57,126.98,"Asia/Seoul"],["Sydney",-33.87,151.21,"Australia/Sydney"],["New York",40.71,-74.0,"America/New_York"],["Los Angeles",34.05,-118.24,"America/Los_Angeles"],["Chicago",41.88,-87.63,"America/Chicago"],["Toronto",43.65,-79.38,"America/Toronto"],["Mexico City",19.43,-99.13,"America/Mexico_City"],["São Paulo",-23.55,-46.63,"America/Sao_Paulo"],["Buenos Aires",-34.6,-58.38,"America/Argentina/Buenos_Aires"]].map(function(c){return{name:c[0],lat:c[1],lng:c[2],tz:c[3]}});
+world.labelsData(cities).labelLat('lat').labelLng('lng').labelText('name')
+  .labelSize(function(d){return d.tz?.55:.32}).labelDotRadius(function(d){return d.tz?.28:0})
+  .labelColor(function(d){return d.tz?'#7CFC9A':'rgba(190,255,215,.7)'}).labelAltitude(.006).labelResolution(2)
+  .onLabelClick(function(d){if(d.tz)openCity(d);else $('info').textContent='COUNTRY: '+d.name});
+var camPts=[],clk=null;
+function closeP(){$('panel').style.display='none';clearInterval(clk);camPts=[];world.controls().autoRotate=true}
+$('px').onclick=closeP;
+function openCity(c){
+  unlock();world.controls().autoRotate=false;world.pointOfView({lat:c.lat,lng:c.lng,altitude:.9},900);
+  $('panel').style.display='block';$('pt').textContent=c.name;
+  var f=new Intl.DateTimeFormat([],{timeZone:c.tz,weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  clearInterval(clk);function t(){$('pc').textContent=f.format(new Date())+' local time'}t();clk=setInterval(t,1000);
+  var pl=$('pl'),pk=$('pk');pl.textContent='';pk.textContent='';camPts=[];
+  var key=ls('wk');
+  if(!key){
+    pk.innerHTML='Public webcams need a free Windy key: <a href="https://api.windy.com/keys" target="_blank" rel="noopener" style="color:#4cc9f0">get one</a>, then paste it here.<br><input id="ki" placeholder="Windy API key"> <button id="ks">Save</button>';
+    $('ks').onclick=function(){var v=$('ki').value.trim();if(v){ls('wk',v);openCity(c)}};return;
+  }
+  pk.textContent='Loading public webcams…';
+  fetch('https://api.windy.com/webcams/api/v3/webcams?nearby='+c.lat+','+c.lng+',50&limit=12&include=images,location,urls',{headers:{'x-windy-api-key':key}})
+  .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()})
+  .then(function(j){var w=j.webcams||[];pk.textContent=w.length?w.length+' public webcams within 50 km':'No webcams found near here.';
+    w.forEach(function(x){var lo=x.location||{},im=(x.images&&x.images.current)||{},src=im.preview||im.icon||im.thumbnail||'';
+      if(lo.latitude!=null)camPts.push({lat:lo.latitude,lng:lo.longitude,alt:.004,size:.3,color:'#4cc9f0',label:'<b>'+String(x.title||'Webcam').replace(/</g,'')+'</b><br>Public webcam'});
+      var a=document.createElement('a');a.href=(x.urls&&x.urls.detail)||'https://www.windy.com/webcams';a.target='_blank';a.rel='noopener';
+      if(src){var i=document.createElement('img');i.src=src;i.loading='lazy';a.appendChild(i)}
+      a.appendChild(document.createTextNode(x.title||'Webcam'));pl.appendChild(a)})})
+  .catch(function(e){pk.textContent='Webcams unavailable: '+e.message+(e.message.indexOf('401')>-1?' (check your key)':'')});
+}
+
+/* ---------- Satellites ---------- */
+var sats=[], satLive=false;
+function gmstDeg(d){var jd=d/86400000+2440587.5;return(280.46061837+360.98564736629*(jd-2451545))%360}
+function simSats(){var out=[];for(var i=0;i<45;i++){out.push({name:'SIM-'+(100+i),a:R+400+(i*37)%900,inc:(30+(i*53)%70)*D2R,raan:(i*47%360)*D2R,ph:(i*83%360)*D2R})}return out}
+function simPos(s,d){
+  var n=Math.sqrt(MU/Math.pow(s.a,3)), u=s.ph+n*(d/1000);
+  var x=Math.cos(u)*Math.cos(s.raan)-Math.sin(u)*Math.cos(s.inc)*Math.sin(s.raan);
+  var y=Math.cos(u)*Math.sin(s.raan)+Math.sin(u)*Math.cos(s.inc)*Math.cos(s.raan);
+  var z=Math.sin(u)*Math.sin(s.inc);
+  return{lat:Math.asin(z)/D2R,lng:((Math.atan2(y,x)/D2R-gmstDeg(d)+540)%360)-180,h:s.a-R};
+}
+function loadSats(){
+  var ctl=new AbortController();setTimeout(function(){ctl.abort()},8000);
+  return fetch('https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=tle',{signal:ctl.signal}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){
+    var L=t.trim().split(/\r?\n/),out=[];
+    for(var i=0;i+2<L.length;i+=3){try{out.push({name:L[i].trim(),rec:satellite.twoline2satrec(L[i+1],L[i+2])})}catch(e){}}
+    if(!out.length)throw 0;sats=out.slice(0,150);satLive=true;
+  }).catch(function(){sats=simSats();satLive=false});
+}
+function satPoints(d){
+  var out=[],g=satellite.gstime(d);
+  sats.forEach(function(s){
+    var p;
+    if(s.rec){var pv=satellite.propagate(s.rec,d);if(!pv.position)return;var gd=satellite.eciToGeodetic(pv.position,g);p={lat:satellite.degreesLat(gd.latitude),lng:satellite.degreesLong(gd.longitude),h:gd.height}}
+    else p=simPos(s,d.getTime());
+    out.push({id:String(s.name).toUpperCase(),lat:p.lat,lng:p.lng,alt:.004,size:.4,color:'#ff5d8f',label:'<b>'+s.name+'</b><br>Satellite · '+Math.round(p.h)+' km up'});
+  });
+  return out;
+}
+
+/* ---------- Aircraft (live feeds, optional proxy) ---------- */
+var air=[], airLive=false;
+var PTS=[[0,32],[30,31],[-26,28],[6,3],[9,39],[51,5],[41,29],[25,55],[19,73],[1,104],[35,139],[-33,151],[40,-74],[34,-118],[-23,-46]];
+var SRC=[function(p){return 'https://opendata.adsb.fi/api/v2/lat/'+p[0]+'/lon/'+p[1]+'/dist/250'},function(p){return 'https://api.airplanes.live/v2/point/'+p[0]+'/'+p[1]+'/250'},function(p){return 'https://api.adsb.lol/v2/point/'+p[0]+'/'+p[1]+'/250'}];
+var lastErr='';
+function simAir(){var out=[];for(var i=0;i<90;i++)out.push({id:'DEMO'+(100+i),lat:-35+Math.random()*80,lng:-120+Math.random()*260,hdg:Math.random()*360,v:200+Math.random()*60,alt:9000+Math.random()*3000});return out}
+async function getPt(p){
+  var proxy=ls('px');
+  for(var i=0;i<SRC.length;i++){
+    var u=SRC[i](p),url=proxy?proxy+(proxy.indexOf('?')>-1?'&':'?')+'u='+encodeURIComponent(u):u;
+    try{
+      var c=new AbortController();var tm=setTimeout(function(){c.abort()},9000);
+      var r=await fetch(url,{signal:c.signal});clearTimeout(tm);
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      var j=await r.json();return j.ac||j.aircraft||[];
+    }catch(e){lastErr=String(e.message||e)}
+    await sleep(300);
+  }
+  return [];
+}
+var loading=false;
+async function loadAir(){
+  if(loading)return;loading=true;
+  var seen={},fresh=[],first=!airLive;
+  for(var i=0;i<PTS.length;i++){
+    await sleep(1100);
+    var list=await getPt(PTS[i]);
+    list.forEach(function(x){
+      if(x.lat==null||x.lon==null||x.alt_baro==='ground'||seen[x.hex])return;seen[x.hex]=1;
+      fresh.push({id:(x.flight||x.r||x.hex||'').trim()||x.hex,lat:x.lat,lng:x.lon,hdg:x.track||0,v:(x.gs||400)*0.514,alt:(typeof x.alt_baro==='number'?x.alt_baro:30000)*0.3048});
+    });
+    if(first&&fresh.length>5){air=fresh.slice();airLive=true;setStatus()}
+  }
+  if(fresh.length>5){air=fresh;airLive=true;$('info').textContent='LIVE FLIGHT FEED · '+fresh.length+' AIRCRAFT'}
+  else{
+    if(!air.length||airLive)air=simAir();airLive=false;
+    $('info').textContent='FLIGHT FEED BLOCKED ('+(lastErr||'no data')+') · showing demo. Tap PROXY to fix.';
+  }
+  setStatus();loading=false;
+}
+$('pxy').onclick=function(){
+  var v=prompt('Paste your Cloudflare Worker URL (leave empty to remove):',ls('px')||'');
+  if(v===null)return;ls('px',v.trim());location.reload();
+};
+var last=Date.now();
+function airPoints(dt){
+  return air.map(function(a){
+    var dist=a.v*dt/1000/1000,br=a.hdg*D2R;
+    a.lat+=dist/R*Math.cos(br)/D2R;
+    a.lng+=dist/R*Math.sin(br)/Math.max(.2,Math.cos(a.lat*D2R))/D2R;
+    if(a.lat>85||a.lat<-85)a.hdg=(a.hdg+180)%360;
+    if(a.lng>180)a.lng-=360;if(a.lng<-180)a.lng+=360;
+    return{id:String(a.id).toUpperCase(),lat:a.lat,lng:a.lng,alt:.004,size:.3,color:'#ffd166',
+      label:'<b>'+String(a.id).replace(/</g,'')+'</b><br>Aircraft · '+Math.round(a.alt)+' m · '+Math.round(a.v*3.6)+' km/h'};
+  });
+}
+world.pathsData([]).pathPointLat(function(p){return p[0]}).pathPointLng(function(p){return p[1]}).pathPointAlt(.004)
+  .pathColor(function(){return ['rgba(255,209,102,0)','rgba(255,209,102,.9)']}).pathStroke(null).pathTransitionDuration(0);
+function trails(){
+  return air.slice(0,450).map(function(a){
+    var br=a.hdg*D2R,k=2.4;
+    return[[a.lat-k*Math.cos(br),a.lng-k*Math.sin(br)/Math.max(.2,Math.cos(a.lat*D2R))],[a.lat,a.lng]];
+  });
+}
+
+/* ---------- Target lock ---------- */
+var lock=null,lastPts=[];
+world.ringsData([]).ringColor(function(){return '#7CFC9A'}).ringMaxRadius(3).ringPropagationSpeed(2).ringRepeatPeriod(900);
+function setLock(id){lock=id;world.controls().autoRotate=false;updateLock()}
+function unlock(){lock=null;world.ringsData([]);$('tg').style.display='none'}
+function updateLock(){
+  if(!lock)return;
+  var t=lastPts.filter(function(p){return p.id===lock})[0];
+  if(!t)return;
+  world.ringsData([t]);
+  var pov=world.pointOfView();world.pointOfView({lat:t.lat,lng:t.lng,altitude:Math.min(pov.altitude,1.6)},0);
+  var g=$('tg'),txt=t.label.replace(/<br>/g,'\n').replace(/<[^>]+>/g,'');
+  g.style.display='block';g.textContent='TARGET LOCKED\n'+txt+'\nLAT '+t.lat.toFixed(3)+'  LON '+t.lng.toFixed(3)+'\n';
+  var b=document.createElement('button');b.textContent='RELEASE';b.onclick=function(){unlock();world.controls().autoRotate=true};g.appendChild(b);
+}
+$('q').addEventListener('keydown',function(e){
+  if(e.key!=='Enter')return;var v=this.value.trim().toUpperCase();if(!v)return;
+  var m=lastPts.filter(function(p){return p.id&&p.id.indexOf(v)>-1})[0];
+  if(m){setLock(m.id);this.blur()}else $('info').textContent='NO TARGET MATCHING "'+v+'"';
+});
+
+/* ---------- Loop ---------- */
+function setStatus(){
+  $('sa').textContent=airLive?'LIVE':'DEMO';$('sa').className=airLive?'live':'demo';
+  $('ss').textContent=satLive?'LIVE':'DEMO';$('ss').className=satLive?'live':'demo';
+}
+var n=0;
+function tick(){
+  var now=Date.now(),dt=now-last;last=now;
+  var pts=airPoints(dt).concat(satPoints(new Date(now)),camPts);
+  world.pointsData(pts);lastPts=pts;
+  if(++n%2===0)world.pathsData(trails());
+  updateLock();
+  $('na').textContent=air.length;$('ns').textContent=sats.length;
+}
+$('info').textContent='SCANNING GLOBAL FEEDS…';
+air=simAir();
+loadSats().then(function(){setStatus();tick();setInterval(tick,1000);
+  loadAir();setInterval(loadAir,60000);
+});
+})();
+</script>
+</body>
+</html>
